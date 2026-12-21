@@ -1,0 +1,6 @@
+private/
+tools/
+build/
+*.wartbackup
+*.wart
+*.p12
