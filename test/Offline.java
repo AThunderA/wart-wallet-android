@@ -19,7 +19,14 @@ public class Offline extends Network{
   byte[] key=random(32);a=address(key);to=address(random(32));
   mismatch=true;reject(()->quote(a,true));mismatch=false;
   feesBad=true;reject(()->quote(a,true));feesBad=false;
-  Quote q=quote(a,true);reject(()->validate(q,1));reject(()->validate(q,200000000));
+  Quote q=quote(a,true);validate(q,1);
+  Quote edge=new Quote();edge.balance=200000000;edge.low=1;
+  for(long fee:new long[]{1000448,29999999,30000000}){
+   edge.fee=fee;validate(edge,1);if(highFee(fee))throw new AssertionError();
+  }
+  edge.fee=30000001;reject(()->validate(edge,1));
+  edge.manual=true;validate(edge,1);if(!highFee(edge.fee))throw new AssertionError();
+  edge.fee=0;reject(()->validate(edge,1));reject(()->validate(q,200000000));
   signed=new Signed(key,to,89000000,q);confirm(a,signed.hash);
   blockBad=true;reject(()->confirm(a,signed.hash));
   reject(()->body("00".repeat(24)));reject(()->units("0.000000001"));

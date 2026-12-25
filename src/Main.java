@@ -89,13 +89,13 @@ public final class Main extends Activity {
  String shortId(String a){return a.substring(0,8)+"…"+a.substring(40);}
  void screen(String name){
   pauseBalance();balanceRead=null;
-  if(active.isEmpty()||option("secure",true)||!Arrays.asList("home","receive","history","manage","security","send","pending").contains(name))
+  if(active.isEmpty()||option("secure",false)||!Arrays.asList("home","receive","history","manage","security","send","pending","review").contains(name))
    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
   tab=name;page.removeAllViews();LinearLayout r=row(page);
   ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.mark);r.addView(icon,dp(34),dp(34));
   TextView logo=text(r,"  WART",20,white,true);logo.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  text(r,"BETA 0.10",11,ink==0xfffafafa?0xff865000:gold,true);
+  text(r,"BETA 0.12",11,ink==0xfffafafa?0xff865000:gold,true);
   text(page,"Unofficial · Use test funds only",12,muted,false);
   ((ScrollView)page.getParent()).scrollTo(0,0);
  }
@@ -116,7 +116,7 @@ public final class Main extends Activity {
  @Override protected void onPause(){resumed=false;pauseBalance();super.onPause();}
  @Override protected void onStop(){visible=false;if(!credentialPrompt&&prompt==null&&afterAuth==null&&
     (active.isEmpty()||tab.equals("secret")||tab.equals("backup")||bioSignal!=null||(!picking()&&option("background",true))))lock();super.onStop();}
- @Override protected void onDestroy(){pauseBalance();balanceRead=null;balanceWorker.shutdownNow();if(bioSignal!=null){CancellationSignal signal=bioSignal;Bio.cancel(this,signal);signal.cancel();}timer.removeCallbacksAndMessages(null);pool.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){clearSendSecret();pauseBalance();balanceRead=null;balanceWorker.shutdownNow();if(bioSignal!=null){CancellationSignal signal=bioSignal;Bio.cancel(this,signal);signal.cancel();}timer.removeCallbacksAndMessages(null);pool.shutdown();super.onDestroy();}
  @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("exporting",exporting);b.putByteArray("exportRecord",exportRecord);if(draft!=null)b.putString("pickerAccount",draft[0]);}
  @Override protected void onRestoreInstanceState(Bundle b){super.onRestoreInstanceState(b);exporting=b.getString("exporting","");exportRecord=b.getByteArray("exportRecord");
   String account=b.getString("pickerAccount","");
@@ -132,14 +132,24 @@ public final class Main extends Activity {
   expiry=SystemClock.elapsedRealtime()+delay;
   timer.removeCallbacks(timeout);timer.postDelayed(timeout,delay);
  }
+ // Main thread only. Never persist the unlocked session or share its mutable array with a worker.
+ private byte[] sendSecret;
+ void clearSendSecret(){wipe(sendSecret);sendSecret=null;}
+ void sendUnlocked(String a,String to,long n,Network.Quote q){
+  if(!active.equals(a)||!valid(session)||!visible||sendSecret==null||option("sendPassword",false)){lock();return;}
+  submit(a,to,n,q,sendSecret.clone());
+ }
  void lock(){
+  clearSendSecret();
   openLens=null;
   if(bioSignal!=null){CancellationSignal b=bioSignal;Bio.cancel(this,b);b.cancel();}
   ++session;busy=false;active="";expiry=0;timer.removeCallbacks(timeout);
   if(dialog!=null)dialog.dismiss();afterAuth=null;if(prompt!=null)prompt.cancel();prompt=null;bar.removeAllViews();accounts();
  }
  boolean valid(int id){return session==id&&!isDestroyed()&&(active.isEmpty()||SystemClock.elapsedRealtime()<expiry);}
- void enter(String a){
+ void enter(String a,byte[] secret){
+  clearSendSecret();
+  if(!device(a)&&!prefs.getBoolean("sendPassword."+a,false))sendSecret=secret.clone();
   ++session;active=a;armTimer();
   bar.removeAllViews();button(bar,"Wallet",false,this::home);button(bar,"Activity",false,this::activity);button(bar,"Manage",false,this::manage);button(bar,"Lock",false,this::lock);home();
  }
@@ -174,7 +184,7 @@ public final class Main extends Activity {
  void unlock(String a){unlock(a,()->{});}
  void unlock(String a,Runnable next){
   screen("unlock");title("Unlock wallet");label(shortId(a));EditText pass=passwordField(a);
-  Done<byte[]> verify=p->work("Verifying…",()->{try{wipe(open(vault(a),p,a));return a;}finally{wipe(p);}},v->{enter(v);next.run();});
+  Done<byte[]> verify=p->work("Verifying…",()->{try{wipe(open(vault(a),p,a));return p;}catch(Exception e){wipe(p);throw e;}},v->{try{enter(a,v);}finally{wipe(v);}next.run();});
   btn(device(a)?"Use screen lock":"Unlock",true,()->access(a,pass,"Unlock wallet",verify));
   String id=Bio.alias(a,false);
   if(prefs.contains(id))btn("Biometric unlock",false,()->Bio.run(this,id,"Unlock wallet",shortId(a),null,verify));
@@ -208,7 +218,7 @@ public final class Main extends Activity {
      else k=imported==null?random(32):bytes(new String(imported,UTF_8).trim(),32);
      String a=address(k);check(!prefs.contains("key."+a),"Account already exists.");
      byte[] record=source!=null?source:seal(k,p);wipe(open(record,p,a));
-     return java.nio.ByteBuffer.allocate(local?136:104).put(record).put(local?p:new byte[0]).array();
+     return java.nio.ByteBuffer.allocate(104+p.length).put(record).put(p).array();
     }finally{wipe(k);wipe(p);wipe(imported);}
    },bundle->{
     byte[] record=Arrays.copyOf(bundle,104);
@@ -216,10 +226,10 @@ public final class Main extends Activity {
     byte[] secret=Arrays.copyOfRange(bundle,104,bundle.length);wipe(bundle);
     Runnable save=()->{
      if(prefs.contains("key."+a)||!prefs.edit().putString("key."+a,hex(record)).commit()){toast("Cannot save account.");return;}
-     enter(a);onboard(a);
+     enter(a,secret);onboard(a);
     };
     if(local)Bio.run(this,"device."+a,"Protect wallet",shortId(a),secret,unused->save.run());
-    else save.run();
+    else try{save.run();}finally{wipe(secret);}
    });
   });btn("Cancel",false,this::accounts);
  }
@@ -292,7 +302,7 @@ public final class Main extends Activity {
   watchBalance(a,url,bal,status);
   action(actions,"↻","Refresh",()->scheduleBalance(0));
   action(actions,"◷","Activity",this::activity);
-  if(prefs.contains("hold."+a))btn("Check pending transfer",true,this::pending);
+  if(prefs.contains("hold."+a)){btn("Pending · View transfer",false,this::pending);watchHold(a,label("Waiting for confirmations · Do not resend."));}
   text(page,"Assets",19,white,true);
   LinearLayout asset=row(tile());ImageView coin=new ImageView(this);coin.setImageResource(R.drawable.mark);asset.addView(coin,dp(38),dp(38));
   TextView token=text(asset,"   Warthog",16,white,true);token.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
@@ -384,6 +394,11 @@ public final class Main extends Activity {
   c.setButtonTintList(android.content.res.ColorStateList.valueOf(white));page.addView(c);
   c.setOnCheckedChangeListener((v,on)->{
    prefs.edit().putBoolean(key+"."+active,on).apply();
+   if(key.equals("sendPassword")){
+    clearSendSecret();
+    if(!on){lock();toast("Unlock again to enable password-free sending.");}
+    return;
+   }
    if(key.equals("secure")){
     if(on)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -392,10 +407,15 @@ public final class Main extends Activity {
  }
  void security(){
   screen("security");title("Security settings");label("For "+shortId(active)+" on this device. Changes save automatically.");
+  if(!device(active)){
+   toggle("sendPassword","Require wallet password before sending",false);
+   label("When off, anyone using this unlocked wallet can send. Turning it off locks the wallet first.");
+  }
+  toggle("fullReview","Full review · custom fee and extra device check for password sends",false);
   toggle("suffix","Confirm last 8 recipient characters",false);
   toggle("background","Lock when leaving the app",true);
   label("Picking a QR image keeps this session open until the timer expires.");
-  toggle("secure","Block screenshots",true);
+  toggle("secure","Block screenshots",false);
   label("Allowing captures exposes balances and addresses. Password and private key screens stay protected.");
   text(page,"Auto-lock after unlock",16,white,true);
   LinearLayout choices=row(page);
@@ -484,7 +504,7 @@ public final class Main extends Activity {
  }
  void pending(){
   String a=active,id=prefs.getString("hold."+a,null);if(id==null)return;
-  screen("pending");title("Pending transfer");label(id);label("Do not resend. Two confirmations on both built-in nodes are required. Missing transfers can be reviewed after 8,300 blocks.");
+  screen("pending");title("Pending transfer");watchHold(a,label(id));label("Do not resend. Two confirmations on both built-in nodes are required. Missing transfers can be reviewed after 8,300 blocks.");
   btn("Check confirmation",true,()->work("Checking both nodes…",()->{
    if(net.confirm(a,id)){clearHold(a,id);return -1L;}
    int height=net.commonHeight(),pin=prefs.getInt("pin."+a,0);
@@ -529,16 +549,116 @@ public final class Main extends Activity {
   catch(Exception|LinkageError e){return "Image read failed · "+e.getClass().getSimpleName();}
   finally{if(b!=null)b.recycle();}
  }
+ void quickSend(String a,EditText amount,EditText dest){
+  int token=session;
+  TextView summary=text(page,"Fetching fee…",15,white,true);
+  EditText tail=option("suffix",false)?field("Confirm last 8 address characters",false):null;
+  EditText pass=device(a)||!option("sendPassword",false)?null:field("Wallet password",true);
+  Network.Quote[] quote={null};
+  Runnable update=()->{
+   Network.Quote q=quote[0];if(q==null)return;
+   String s="Auto fee  "+fmt(q.fee)+" WART";
+   try{
+    long n=units(value(amount).replace(',','.'));
+    Network.validate(q,n);
+    s+="  ·  Total  "+fmt(n+q.fee)+" WART";
+   }catch(Exception ignored){}
+   summary.setText(s);
+  };
+  android.text.TextWatcher changed=new android.text.TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+   public void onTextChanged(CharSequence s,int start,int before,int count){}
+   public void afterTextChanged(android.text.Editable e){
+    if(pass!=null)pass.setText("");
+    if(tail!=null)tail.setText("");
+    update.run();
+   }
+  };
+  dest.addTextChangedListener(changed);amount.addTextChangedListener(changed);
+  boolean[] fetching={false};
+  Runnable fetch=()->{
+   if(fetching[0])return;
+   fetching[0]=true;
+   quote[0]=null;summary.setText("Fetching fee…");
+   if(pass!=null)pass.setText("");
+   balanceWorker.execute(()->{
+    Network.Quote result=null;
+    try{result=Network.price(net.quote(a,true),"");}catch(Exception ignored){}
+    Network.Quote q=result;
+    timer.post(()->{
+     if(!valid(token)||summary.getParent()!=page||!a.equals(active))return;
+     fetching[0]=false;quote[0]=q;
+     if(q==null)summary.setText("Fee unavailable. Tap to retry.");else update.run();
+    });
+   });
+  };
+  summary.setOnClickListener(v->{if(!busy)fetch.run();});
+  boolean bio=prefs.contains(Bio.alias(a,true));
+  for(boolean quick:new boolean[]{false,true}){
+   if(quick&&!bio)continue;
+   btn(quick?"Biometric sign & send":device(a)?"Screen lock & send":"Send WART",!quick,()->{
+    Network.Quote q=quote[0];
+    if(q==null){if(fetching[0])toast("Waiting for fee…");else fetch.run();return;}
+    String to=value(dest).toLowerCase(Locale.ROOT);
+    long n;
+    try{
+     body(to);check(!a.equals(to),"Cannot send to self.");
+     n=units(value(amount).replace(',','.'));Network.validate(q,n);
+     if(tail!=null)check(to.substring(40).equals(value(tail).toLowerCase(Locale.ROOT)),"Address mismatch.");
+    }catch(Exception e){toast(e.getMessage()==null?"Check amount and recipient.":e.getMessage());return;}
+    if(!quick&&pass!=null&&pass.length()==0){pass.requestFocus();toast("Enter wallet password.");return;}
+    String title="Send "+fmt(n+q.fee)+" WART total";
+    Done<byte[]> sign=p->{
+     if(!valid(token)||!a.equals(active)||!dest.isAttachedToWindow()){wipe(p);return;}
+     submit(a,to,n,q,p);
+    };
+    if(quick){if(pass!=null)pass.setText("");Bio.run(this,Bio.alias(a,true),title,"To "+shortId(to),null,sign);}
+    else if(pass==null&&!device(a))sendUnlocked(a,to,n,q);
+    else access(a,pass,title+" to "+shortId(to),sign);
+   });
+  }
+  btn("Max",false,()->{
+   Network.Quote q=quote[0];
+   if(q!=null)amount.setText(fmt(Math.max(0,q.balance-q.fee)));else fetch.run();
+  });
+  fetch.run();
+ }
+ void watchHold(String a,TextView status){
+  String id=prefs.getString("hold."+a,null);if(id==null)return;
+  int token=session;
+  timer.postDelayed(new Runnable(){
+   public void run(){
+    if(!valid(token)||!status.isAttachedToWindow()||!a.equals(active)||!id.equals(prefs.getString("hold."+a,null)))return;
+    if(!visible||!resumed||busy){timer.postDelayed(this,5000);return;}
+    pool.execute(()->{
+     boolean ok=false;
+     try{ok=net.confirm(a,id);}catch(Exception ignored){}
+     boolean confirmed=ok;
+     timer.post(()->{
+      if(!valid(token)||!a.equals(active)||!id.equals(prefs.getString("hold."+a,null)))return;
+      if(confirmed&&!busy){
+       try{clearHold(a,id);}catch(Exception e){toast("Could not update pending status.");return;}
+       if(status.isAttachedToWindow()){toast("Transfer confirmed");home();}
+      }else if(status.isAttachedToWindow())timer.postDelayed(this,15000);
+     });
+    });
+   }
+  },1500);
+ }
  void send(){send(null,null);}
  void send(String[] saved,Uri image){
   String a=active;if(prefs.contains("hold."+a)){pending();return;}
 
   if(!prefs.getString("node","").isEmpty()){toast("Switch to built-in nodes to send.");manage();return;}
   screen("send");title("Send WART");label("From "+shortId(a));
+  boolean full=option("fullReview",false);
+  EditText amount=field("Amount · WART",false);
+  amount.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
   EditText dest=field("Recipient",false);
+  dest.setSingleLine(false);dest.setMaxLines(3);dest.setHorizontallyScrolling(false);
   LinearLayout scan=row(page);
   TextView feedback=label("Scan one WART address. Check the full result.");
-  EditText amount=field("Amount · WART",false),fee=field("Custom fee · blank for Auto",false);
+  EditText fee=full?field("Custom fee · blank for Auto",false):new EditText(this);
   if(saved!=null){dest.setText(saved[1]);amount.setText(saved[2]);fee.setText(saved[3]);}
   int token=session;
   Done<String> fill=v->{
@@ -562,6 +682,7 @@ public final class Main extends Activity {
    catch(ActivityNotFoundException e){draft=null;toast("No image picker available.");}
   });
   if(image!=null){dest.setText("");feedback.setText("Reading image…");work("Reading QR locally…",()->imageAddress(image),fill);}
+  if(!full){quickSend(a,amount,dest);return;}
   label("Auto uses the higher minimum. Paused above 0.05 WART, 10% of amount or 3× the lower quote. Custom bypasses these thresholds.");
   TextView status=label("");
   LinearLayout r=row(page);
@@ -595,15 +716,15 @@ public final class Main extends Activity {
    EditText tail=option("suffix",false)?field("Confirm last 8 address characters",false):null;
    for(boolean quick:new boolean[]{true,false}){
    if(quick&&!prefs.contains(Bio.alias(a,true)))continue;
-   btn(quick?"Biometric sign & send":device(a)?"Screen lock & send":"Verify device + password",quick,()->{
+   btn(quick?"Biometric sign & send":device(a)?"Screen lock & send":option("sendPassword",false)?"Verify device + password":"Verify device & send",quick,()->{
     if(tail!=null&&!to.substring(40).equals(value(tail).toLowerCase(Locale.ROOT))){toast("Address mismatch.");return;}
     Runnable proceed=()->{
      String title="Send "+fmt(n+q.fee)+" WART total";
      if(quick)Bio.run(this,Bio.alias(a,true),title,"To "+shortId(to),null,p->submit(a,to,n,q,p));
      else if(device(a))access(a,null,title+" to "+shortId(to),p->submit(a,to,n,q,p));
-     else authenticate(title,"To "+shortId(to),()->review(a,to,n,q,true));
+     else authenticate(title,"To "+shortId(to),()->{if(option("sendPassword",false))review(a,to,n,q,true);else sendUnlocked(a,to,n,q);});
     };
-    if(q.manual&&(q.fee>5000000||q.fee>3*q.low||q.fee>n/10)){
+    if(q.manual&&Network.highFee(q.fee)){
      dialog=new AlertDialog.Builder(this).setTitle("High fee").setMessage("Pay "+fmt(q.fee)+" WART in fees alone?").setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->proceed.run()).show();
     }else proceed.run();
    });
@@ -621,7 +742,7 @@ public final class Main extends Activity {
      try{
       Rules.forPayment(a,p,prefs.getString("rules."+a,null)).enforce(to,n+q.fee);
       Network.Quote current=Network.price(net.quote(a,true),q.manual?fmt(q.fee):"");Network.validate(current,n);
-      check(current.fee==q.fee,"Fee changed. Review again.");
+      check(current.fee==q.fee,"Fee changed. Refresh the fee and verify the total again.");
       k=open(vault(a),p,a);
       check(valid(token)&&visible,"Session expired.");
       Network.Signed tx=new Network.Signed(k,to,n,current);
@@ -629,6 +750,6 @@ public final class Main extends Activity {
       if(!valid(token)||!visible)return false;net.broadcast(tx);return true;
      }catch(Exception e){if(prefs.contains("hold."+a))return false;throw e;}
      finally{wipe(k);wipe(p);}
-    },ok->{toast(ok?"Submitted · waiting for confirmation":"Result unknown. Do not resend.");pending();});
+    },ok->{toast(ok?"Submitted · waiting for confirmation":"Result unknown. Do not resend.");if(ok)home();else pending();});
  }
 }

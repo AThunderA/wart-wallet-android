@@ -1,12 +1,21 @@
-# WART Wallet for Android · Beta 0.10
+# WART Wallet for Android · Beta 0.12
 
 An unofficial community wallet for Warthog Legacy mainnet on Android 11 and newer. It supports multiple accounts, local signing, QR payments, encrypted backups and optional biometric approval.
 
 **This beta can send real funds.** It has not been independently audited. Use a disposable account and keep valuable private keys out of this build.
 
-[Download the signed APK](https://github.com/AThunderA/wart-wallet-android/releases/download/v0.10.0-beta/Wart-Android-Beta-0.10.apk) · [Release notes and files](https://github.com/AThunderA/wart-wallet-android/releases/tag/v0.10.0-beta) · [Checksums](SHA256SUMS.txt)
+[Download the signed APK](https://github.com/AThunderA/wart-wallet-android/releases/download/v0.12.0-beta/Wart-Android-Beta-0.12.apk) · [Release notes and files](https://github.com/AThunderA/wart-wallet-android/releases/tag/v0.12.0-beta) · [Checksums](SHA256SUMS.txt)
 
-## Preview
+## What's new in Android 0.12
+
+- Password wallets can send directly after unlock. Anyone with access to an unlocked wallet can send. The app retains the wallet password in memory until lock. Enable **Manage → Security settings → Require wallet password before sending** to require re-entry for standard sends.
+- **Full review** brings back the separate review screen, custom fees and an extra device check. Screen-lock accounts still require device authentication.
+- Screenshot blocking is off by default on ordinary wallet screens. Existing explicit preferences are preserved. Password and private key screens stay protected.
+- Automatic fees up to and including **0.3 WART per transfer** no longer trigger the old percentage or node-ratio checks. Higher automatic fees stop the transfer. Higher custom fees require confirmation. The app still checks the balance, transfer rules and final quote.
+
+Back up before upgrading. Offline tests and APK signature checks passed. Physical-device testing remains outstanding. This unaudited beta sends real mainnet funds. Use test accounts only.
+
+## Preview (0.10)
 
 ![Wallet, Send and Review in dark mode](docs/Wart-0.10-dark.png)
 
@@ -26,12 +35,12 @@ This build keeps the QR metadata required by Android in the signed APK. Offline 
 2. Choose optional biometric unlock at the end of setup. Back up your wallet immediately. Your private key, your wallet! Write all 64 hexadecimal characters offline in order. Never share them. Copying risks clipboard history, keyboard and device sync exposure. The app tries to clear its own clipboard item after 30 seconds but cannot guarantee deletion. The private key screen blocks screenshots and locks after 60 seconds or on leaving. Restore via Import private key. Acknowledging backup only dismisses the reminder and does not verify recovery.
 3. Encrypted file backups are optional. Manage → Back up wallet offers WRT3 export. Screen-lock accounts require a separate file password. Password accounts use their wallet password. Keep the file and password separate. Verify the file from the account picker. Neither sending nor receiving requires file export. No seed phrase is generated.
 4. The visible Wallet page refreshes on entry, on resume and 30 seconds after each response. Refresh also works manually. Leaving the page stops new polls. In-flight reads may finish but stale results are discarded. By default, each refresh checks two public nodes. History uses one. These services learn your queried address and IP. Manage lets you select a read-only custom HTTPS origin. Its balance and history are unverified. Switch back to built-in nodes to pay. Auto uses the higher minimum. Custom fees require exact precision and extra confirmation if high. Max subtracts the fee.
-5. Screen-lock accounts authorize payments with their device credential. Password accounts normally require device verification and the wallet password. Device authentication gates sending. It does not place private keys in secure hardware.
+5. Screen-lock accounts authorize payments with their device credential. Password accounts default to immediate sending from the unlocked session. The vault password is retained in memory for this session and cleared on lock. Enable Require wallet password before sending to require re-entry for standard sends. Security settings → Full review restores the separate review screen, manual fees and extra device verification for password sends. Biometric sending remains optional. Pending checks run on Wallet and Pending while the app is active. It does not place private keys in secure hardware.
 6. Backup, transfer limits, whitelists and pending state are separate on each device. The Android beta imports WRT3 .wartbackup, not the older .wart format. Desktop transfer rules do not apply here. If a payment times out, check its hash and do not resend. If both nodes return not found, manual release requires over 8300 blocks since the pin (or the first missing check on 0.1 holds), matching chain data, device authentication and wallet password. Verify independently before release. Do not uninstall or clear data to work around a hold.
 
 ## Security settings
 
-Manage → Security settings applies per account on this device. Confirming the final eight recipient characters is off by default. Background lock and screenshot blocking default to on. Password and private key screens remain protected. Automatic lock runs 2, 5 or 15 minutes from unlock or changing the timer, including background time. High custom fees still require confirmation.
+Manage → Security settings applies per account on this device. Confirming the final eight recipient characters is off by default. Background lock defaults on. Screenshot blocking defaults off. Password and private key screens remain protected. Automatic lock runs 2, 5 or 15 minutes from unlock or changing the timer, including background time. Above 0.3 WART automatic fees are blocked and custom fees require confirmation.
 
 ## QR and biometric options
 

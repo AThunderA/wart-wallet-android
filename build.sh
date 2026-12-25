@@ -14,6 +14,6 @@ if [ ! -e private/wart.p12 ];then
  openssl rand -hex 32 >private/pass
  keytool -genkeypair -keystore private/wart.p12 -storepass:file private/pass -alias wartbeta -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Wart Android Community Beta"
 fi
-apksigner sign --ks private/wart.p12 --ks-pass file:private/pass --out build/Wart-Android-Beta-0.10.apk build/aligned.apk
-apksigner verify --verbose build/Wart-Android-Beta-0.10.apk
-bash test/check-apk.sh build/Wart-Android-Beta-0.10.apk
+apksigner sign --ks private/wart.p12 --ks-pass file:private/pass --out build/Wart-Android-Beta-0.12.apk build/aligned.apk
+apksigner verify --verbose build/Wart-Android-Beta-0.12.apk
+bash test/check-apk.sh build/Wart-Android-Beta-0.12.apk

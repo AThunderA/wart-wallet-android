@@ -88,9 +88,10 @@ class Network {
   check(q.fee>=q.minimum&&q.fee>0&&q.fee<(1L<<54),"Fee below minimum or out of range.");
   check(q.fee%step==0,"Unsupported fee precision. Use Auto or a multiple of "+fmt(step));return q;
  }
+ static boolean highFee(long feeE8){return feeE8>30_000_000L;}
  static void validate(Quote q,long n){
   check(n>0&&n<=q.balance-q.fee,"Insufficient balance including fees.");
-  check(q.fee>0&&(q.manual||(q.fee<=5000000&&q.fee<=3*q.low&&q.fee<=n/10)),"High fee. Auto payment paused.");
+  check(q.fee>0&&(q.manual||!highFee(q.fee)),"Auto fee exceeds 0.3 WART. Payment paused.");
  }
  static final class Signed {
   final String hash;final JSONObject json;
