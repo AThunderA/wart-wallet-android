@@ -1,3 +1,4 @@
+17b5e14915926ac1edc9df1dfe17f4af821c6f44113d533c18436ed30cca4f72  Wart-Android-Beta-0.13.apk
 6a242023f9d92d9a7bad963b153137a6a3d5d70a9d6b4209a7e98792583ee914  Wart-Android-Beta-0.12.apk
 abd26b296b09d88836f898dbe3e66016fb2b002bad73cd019235f2ea5988d536  Wart-Android-0.10-source.zip
 2dbd5bccdaaf5fa780b1afdd83f79fbbe0ccc26e7b2b1ddbc820c88534122e2f  Wart-Android-Beta-0.10.apk

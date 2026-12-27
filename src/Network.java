@@ -27,7 +27,17 @@ class Network {
   bytes(head.getString("pinHash"),32);bytes(head.getString("hash"),32);
  }
  static final String[] nodes={"https://warthognode.duckdns.org","https://mainnet.wartnode.com"};
- JSONObject call(int i,String path,JSONObject tx)throws Exception{
+ interface BeforeWrite {void run()throws Exception;}
+ static void writePayment(OutputStream out,byte[] data,BeforeWrite before)throws Exception{
+  check(before!=null,"Missing payment guard.");
+  before.run();
+  out.write(data);
+ }
+ static boolean needsReview(Quote approved,Quote fresh){
+  return approved.manual?fresh.minimum>approved.fee:fresh.minimum!=approved.fee;
+ }
+ JSONObject call(int i,String path,JSONObject tx)throws Exception{return call(i,path,tx,null);}
+ private JSONObject call(int i,String path,JSONObject tx,BeforeWrite before)throws Exception{
   check(custom.isEmpty()||tx==null,"Read-only node.");
   HttpsURLConnection c=(HttpsURLConnection)new URL((custom.isEmpty()?nodes[i]:custom)+path).openConnection();
   c.setConnectTimeout(7000);c.setReadTimeout(9000);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
@@ -36,7 +46,7 @@ class Network {
     byte[] data=tx.toString().getBytes(UTF_8);
     c.setRequestMethod("POST");c.setDoOutput(true);c.setFixedLengthStreamingMode(data.length);
     c.setRequestProperty("Content-Type","application/json");
-    try(OutputStream out=c.getOutputStream()){out.write(data);}
+    try(OutputStream out=c.getOutputStream()){writePayment(out,data,before);}
    }
    if(c.getResponseCode()!=200)throw new IOException();
    ByteArrayOutputStream buffer=new ByteArrayOutputStream();
@@ -102,8 +112,8 @@ class Network {
    json=new JSONObject().put("pinHeight",q.ref).put("nonceId",Integer.toUnsignedLong(nonce)).put("toAddr",to).put("amount",fmt(n)).put("fee",fmt(q.fee)).put("signature65",sign(k,d));
   }
  }
- void broadcast(Signed tx)throws Exception{
-  check(call(0,"/transaction/add",tx.json).getString("txHash").equalsIgnoreCase(tx.hash),"Unverified submission.");
+ void broadcast(Signed tx,BeforeWrite before)throws Exception{
+  check(call(0,"/transaction/add",tx.json,before).getString("txHash").equalsIgnoreCase(tx.hash),"Unverified submission.");
  }
  String block(int height)throws Exception{
   String path="/chain/block/"+height+"/hash";
@@ -111,21 +121,29 @@ class Network {
   check(hash.equals(call(1,path,null).getString("hash")),"Block mismatch.");return hash;
  }
  boolean confirm(String a,String id)throws Exception{
+  int count=progress(a,id);
+  check(count<0||count>=2,"Awaiting confirmation.");
+  return count>=2;
+ }
+ // -1 means both nodes explicitly returned not found. Never release a hold on partial evidence.
+ int progress(String a,String id)throws Exception{
+  int count=2;
   check(custom.isEmpty(),"Use built-in nodes.");bytes(id,32);String pin=null;
   String lookup="/transaction/lookup/"+id;
   JSONObject[] replies={call(0,lookup,null),call(1,lookup,null)};
-  if(replies[0]==null&&replies[1]==null)return false;
+  if(replies[0]==null&&replies[1]==null)return -1;
   check(replies[0]!=null&&replies[1]!=null,"Nodes disagree. Hold retained.");int height=0,ref=0;
   for(int i=0;i<2;i++){
    JSONObject tx=replies[i].getJSONObject("transaction");
-   check("Transfer".equals(tx.getString("type"))&&number(tx,"confirmations")>=2&&a.equalsIgnoreCase(tx.getString("fromAddress"))&&id.equalsIgnoreCase(tx.getString("txHash")),"Awaiting confirmation.");
+   check("Transfer".equals(tx.getString("type"))&&a.equalsIgnoreCase(tx.getString("fromAddress"))&&id.equalsIgnoreCase(tx.getString("txHash")),"Awaiting confirmation.");
+   count=(int)Math.min(count,number(tx,"confirmations"));
    int h=height(tx,"blockHeight"),r=height(tx,"pinHeight");
    check(number(tx,"nonceId")<=4294967295L&&number(tx,"amountE8")==units(tx.getString("amount"))&&number(tx,"feeE8")==units(tx.getString("fee")),"Transaction fields disagree.");
    check(h>r&&r>0&&r%32==0&&h-r<=8192,"Invalid block.");
    if(i==0){height=h;ref=r;pin=block(ref);block(h);}
    check(h==height&&r==ref&&id.equals(hex(digest(pin,r,(int)tx.getLong("nonceId"),tx.getLong("feeE8"),tx.getString("toAddress"),tx.getLong("amountE8")))),"Transaction mismatch.");
   }
-  return true;
+  return count;
  }
  int commonHeight()throws Exception{
   check(custom.isEmpty(),"Use built-in nodes.");

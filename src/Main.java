@@ -92,10 +92,11 @@ public final class Main extends Activity {
   if(active.isEmpty()||option("secure",false)||!Arrays.asList("home","receive","history","manage","security","send","pending","review").contains(name))
    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  if(!name.equals("review"))reviewDraft=null;
   tab=name;page.removeAllViews();LinearLayout r=row(page);
   ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.mark);r.addView(icon,dp(34),dp(34));
   TextView logo=text(r,"  WART",20,white,true);logo.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  text(r,"BETA 0.12",11,ink==0xfffafafa?0xff865000:gold,true);
+  text(r,"BETA 0.13",11,ink==0xfffafafa?0xff865000:gold,true);
   text(page,"Unofficial · Use test funds only",12,muted,false);
   ((ScrollView)page.getParent()).scrollTo(0,0);
  }
@@ -111,7 +112,7 @@ public final class Main extends Activity {
  }
  @Override protected void onStart(){super.onStart();visible=true;}
  Runnable afterAuth;
- boolean resumed,credentialPrompt;byte[] exportRecord;
+ volatile boolean resumed;boolean credentialPrompt;byte[] exportRecord;
  @Override protected void onResume(){super.onResume();resumed=true;if(!active.isEmpty()&&!valid(session)){lock();return;}if(afterAuth!=null){Runnable action=afterAuth;afterAuth=null;action.run();}scheduleBalance(0);}
  @Override protected void onPause(){resumed=false;pauseBalance();super.onPause();}
  @Override protected void onStop(){visible=false;if(!credentialPrompt&&prompt==null&&afterAuth==null&&
@@ -121,7 +122,26 @@ public final class Main extends Activity {
  @Override protected void onRestoreInstanceState(Bundle b){super.onRestoreInstanceState(b);exporting=b.getString("exporting","");exportRecord=b.getByteArray("exportRecord");
   String account=b.getString("pickerAccount","");
   if(draft==null&&prefs.contains("key."+account))draft=new String[]{account,"","",""};}
- @Override public void onBackPressed(){if(busy)return;if(!active.isEmpty())lock();else if(!tab.equals("accounts"))accounts();else super.onBackPressed();}
+ String[] reviewDraft;
+ @Override public void onUserInteraction(){
+  super.onUserInteraction();
+  if(resumed&&!active.isEmpty()&&valid(session)&&!tab.equals("secret"))armTimer();
+ }
+ @Override public void onBackPressed(){
+  if(busy)return;
+  if(active.isEmpty()){if(!tab.equals("accounts"))accounts();else super.onBackPressed();return;}
+  if(!valid(session)){lock();return;}
+  switch(tab){
+   case "home":case "secret": lock();break;
+   case "review": editPayment();break;
+   case "release": pending();break;
+   case "file": backup();break;
+   case "bio":case "rules": security();break;
+   case "security":case "rotate":case "backup": manage();break;
+   default: home();
+  }
+ }
+ void editPayment(){send(reviewDraft,null);}
  CancellationSignal bioSignal;byte[] bioSecret;
  Runnable openLens;String[] draft;int pickerSession=-1;
  boolean picking(){return draft!=null&&pickerSession==session&&active.equals(draft[0])&&valid(session);}
@@ -161,7 +181,11 @@ public final class Main extends Activity {
    try{
     T value=job.run();runOnUiThread(()->{if(!valid(id)){if(value instanceof byte[])wipe((byte[])value);return;}busy=false;done.finish(value);});
    }catch(Exception e){
-    String error=e.getClass()==IllegalArgumentException.class?e.getMessage():"Check password, file or network. Check pending before retrying.";
+    String error=e instanceof IllegalArgumentException?e.getMessage():
+      e instanceof javax.crypto.BadPaddingException?"Incorrect password or damaged wallet data.":
+      e instanceof java.net.SocketTimeoutException?"Node timed out. Check your connection.":
+      e instanceof java.net.UnknownHostException?"Cannot reach node. Check your connection.":
+      e instanceof java.io.IOException?"Cannot read data. Check the connection or file.":"Operation failed. Check your settings.";
     runOnUiThread(()->{if(!valid(id))return;busy=false;toast(error);});
    }
   });
@@ -301,7 +325,7 @@ public final class Main extends Activity {
   action(actions,"↗","Send",this::send);action(actions,"↙","Receive",this::receive);
   watchBalance(a,url,bal,status);
   action(actions,"↻","Refresh",()->scheduleBalance(0));
-  action(actions,"◷","Activity",this::activity);
+
   if(prefs.contains("hold."+a)){btn("Pending · View transfer",false,this::pending);watchHold(a,label("Waiting for confirmations · Do not resend."));}
   text(page,"Assets",19,white,true);
   LinearLayout asset=row(tile());ImageView coin=new ImageView(this);coin.setImageResource(R.drawable.mark);asset.addView(coin,dp(38),dp(38));
@@ -408,8 +432,9 @@ public final class Main extends Activity {
  void security(){
   screen("security");title("Security settings");label("For "+shortId(active)+" on this device. Changes save automatically.");
   if(!device(active)){
-   toggle("sendPassword","Require wallet password before sending",false);
-   label("When off, anyone using this unlocked wallet can send. Turning it off locks the wallet first.");
+   if(prefs.contains(Bio.alias(active,true)))label("Biometric sending is on. Disable it in Biometric settings to change password prompts.");
+   else toggle("sendPassword","Require wallet password before sending",false);
+   label("Biometric sending takes priority. With both off, an unlocked wallet can send after confirmation.");
   }
   toggle("fullReview","Full review · custom fee and extra device check for password sends",false);
   toggle("suffix","Confirm last 8 recipient characters",false);
@@ -417,12 +442,12 @@ public final class Main extends Activity {
   label("Picking a QR image keeps this session open until the timer expires.");
   toggle("secure","Block screenshots",false);
   label("Allowing captures exposes balances and addresses. Password and private key screens stay protected.");
-  text(page,"Auto-lock after unlock",16,white,true);
+  text(page,"Auto-lock after inactivity",16,white,true);
   LinearLayout choices=row(page);
   for(int n:new int[]{2,5,15})button(choices,n+" min",minutes()==n,()->{
    prefs.edit().putInt("minutes."+active,n).apply();armTimer();security();
   });
-  label("Changing this timer starts a new countdown, including time in the background.");
+  label("Activity resets the timer. Background time counts.");
   btn("Biometric settings",false,this::biometrics);
   btn("Transfer rules",false,this::rules);
   btn("Done",true,this::manage);
@@ -431,9 +456,8 @@ public final class Main extends Activity {
   String a=active;screen("manage");title("Manage account");label(a);
   EditText nickname=field("Local name · visible while locked",false);nickname.setText(prefs.getString("label."+a,""));
   btn("Save name",false,()->{if(nickname.length()>24){toast("Maximum 24 characters.");return;}prefs.edit().putString("label."+a,value(nickname)).apply();toast("Name saved.");});
-  btn("Transfer rules",true,this::rules);
-  btn("Security settings",false,this::security);
-  btn("Biometric settings",false,this::biometrics);
+  btn("Security settings",true,this::security);
+  label("Biometrics, transfer rules and auto-lock");
   btn("Back up wallet",false,this::backup);
   btn(device(a)?"Set wallet password":"Change wallet password",false,this::rotate);
   label("For backup verification and theme, lock the wallet.");
@@ -463,10 +487,15 @@ public final class Main extends Activity {
    String id=Bio.alias(a,pay),name=pay?"biometric sending":"biometric unlock";
    boolean enabled=prefs.contains(id);
    btn((enabled?"Disable ":"Enable ")+name,false,()->{
-    if(enabled){work("Disabling…",()->{Bio.remove(this,id);return true;},v->biometrics());return;}
+    if(enabled){
+     access(a,pass,"Disable "+name,p->work("Disabling…",()->{
+      try{wipe(open(vault(a),p,a));Bio.remove(this,id);return true;}finally{wipe(p);}
+     },v->biometrics()));return;
+    }
     access(a,pass,"Verify account",p->enableBio(a,pay,p,this::biometrics));
    });
   }
+  label("Biometric sending replaces the standard prompt. Disabling it restores "+(device(a)?"screen lock.":option("sendPassword",false)?"password verification.":"sending without a password after confirmation."));
   label("Changing the wallet password disables both options. If enrollment changes, use your usual login and set up biometrics again.");
  }
  void rotate(){
@@ -488,10 +517,10 @@ public final class Main extends Activity {
  void authenticate(String title,String subtitle,Runnable action){
   int token=session,methods=BiometricManager.Authenticators.BIOMETRIC_STRONG|BiometricManager.Authenticators.DEVICE_CREDENTIAL;
   if(getSystemService(BiometricManager.class).canAuthenticate(methods)!=BiometricManager.BIOMETRIC_SUCCESS){toast("Enable a device screen lock.");return;}
-  busy=true;screen("authentication");label("Waiting for device verification…");
+  busy=true;
   prompt=new CancellationSignal();
   new BiometricPrompt.Builder(this).setTitle(title).setSubtitle(subtitle).setAllowedAuthenticators(methods).build().authenticate(prompt,getMainExecutor(),new BiometricPrompt.AuthenticationCallback(){
-   public void onAuthenticationError(int code,CharSequence why){if(token==session){lock();toast("Authorization cancelled.");}}
+   public void onAuthenticationError(int code,CharSequence why){if(token==session){prompt=null;busy=false;if(!visible||!valid(token))lock();else toast("Authorization cancelled.");}}
    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result){
     if(token!=session)return;prompt=null;
     Runnable proceed=()->{if(!valid(token)){lock();return;}busy=false;action.run();};
@@ -504,14 +533,17 @@ public final class Main extends Activity {
  }
  void pending(){
   String a=active,id=prefs.getString("hold."+a,null);if(id==null)return;
-  screen("pending");title("Pending transfer");watchHold(a,label(id));label("Do not resend. Two confirmations on both built-in nodes are required. Missing transfers can be reviewed after 8,300 blocks.");
+  screen("pending");title("Pending transfer");label(id);watchHold(a,label("Checking confirmations…"));label("Do not resend. Two confirmations on both built-in nodes are required. Missing transfers can be reviewed after 8,300 blocks.");
   btn("Check confirmation",true,()->work("Checking both nodes…",()->{
-   if(net.confirm(a,id)){clearHold(a,id);return -1L;}
+   int count=net.progress(a,id);
+   if(count==2){clearHold(a,id);return -1L;}
+   if(count>=0)return -2L-count;
    int height=net.commonHeight(),pin=prefs.getInt("pin."+a,0);
    if(pin==0){pin=height;check(prefs.edit().putInt("pin."+a,pin).commit(),"Storage error.");}
    return Math.max(0L,pin+8301L-height);
   },left->{
-   if(left<0){toast("Confirmed");home();return;}
+   if(left==-1){confirmedPage(id);return;}
+   if(left<-1){toast("Confirmations: "+(-2-left)+"/2");return;}
    pending();if(left>0){label("Missing on both nodes. Blocks until review · "+left);return;}
    btn("Review expired hold",false,()->authenticate("Review expired hold",shortId(a),()->{
     screen("release");title("Release local hold?");label(id);label("Check history independently first. Clearing does not cancel or resend the payment. A duplicate could cost funds.");
@@ -553,7 +585,8 @@ public final class Main extends Activity {
   int token=session;
   TextView summary=text(page,"Fetching fee…",15,white,true);
   EditText tail=option("suffix",false)?field("Confirm last 8 address characters",false):null;
-  EditText pass=device(a)||!option("sendPassword",false)?null:field("Wallet password",true);
+  boolean quick=prefs.contains(Bio.alias(a,true));
+  EditText pass=quick||device(a)||!option("sendPassword",false)?null:field("Wallet password",true);
   Network.Quote[] quote={null};
   Runnable update=()->{
    Network.Quote q=quote[0];if(q==null)return;
@@ -575,7 +608,7 @@ public final class Main extends Activity {
    }
   };
   dest.addTextChangedListener(changed);amount.addTextChangedListener(changed);
-  boolean[] fetching={false};
+  boolean[] fetching={false};int[] retries={0};Runnable[] retry=new Runnable[1];
   Runnable fetch=()->{
    if(fetching[0])return;
    fetching[0]=true;
@@ -588,15 +621,18 @@ public final class Main extends Activity {
     timer.post(()->{
      if(!valid(token)||summary.getParent()!=page||!a.equals(active))return;
      fetching[0]=false;quote[0]=q;
-     if(q==null)summary.setText("Fee unavailable. Tap to retry.");else update.run();
+     if(q==null){
+      boolean again=retries[0]++<2;
+      summary.setText(again?"Fee unavailable. Retrying…":"Fee unavailable. Tap to retry.");
+      if(again)timer.postDelayed(retry[0],3000);
+     }else{retries[0]=0;update.run();}
     });
    });
   };
+  retry[0]=()->{if(valid(token)&&resumed&&!busy&&summary.getParent()==page&&quote[0]==null)fetch.run();};
   summary.setOnClickListener(v->{if(!busy)fetch.run();});
-  boolean bio=prefs.contains(Bio.alias(a,true));
-  for(boolean quick:new boolean[]{false,true}){
-   if(quick&&!bio)continue;
-   btn(quick?"Biometric sign & send":device(a)?"Screen lock & send":"Send WART",!quick,()->{
+  if(quick)label("Biometric verification follows confirmation.");
+  btn("Send WART",true,()->{
     Network.Quote q=quote[0];
     if(q==null){if(fetching[0])toast("Waiting for fee…");else fetch.run();return;}
     String to=value(dest).toLowerCase(Locale.ROOT);
@@ -612,11 +648,22 @@ public final class Main extends Activity {
      if(!valid(token)||!a.equals(active)||!dest.isAttachedToWindow()){wipe(p);return;}
      submit(a,to,n,q,p);
     };
-    if(quick){if(pass!=null)pass.setText("");Bio.run(this,Bio.alias(a,true),title,"To "+shortId(to),null,sign);}
-    else if(pass==null&&!device(a))sendUnlocked(a,to,n,q);
-    else access(a,pass,title+" to "+shortId(to),sign);
+    if(dialog!=null&&dialog.isShowing())return;
+    String details="Amount: "+fmt(n)+" WART\nNetwork fee: "+fmt(q.fee)
+      +" WART\nTotal: "+fmt(n+q.fee)+" WART\n\nTo:\n"+to;
+    dialog=new AlertDialog.Builder(this).setTitle("Confirm transfer").setMessage(details)
+      .setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,w)->{
+       if(dialog!=d||busy||!valid(token)||!visible||!resumed||!a.equals(active)
+          ||!dest.isAttachedToWindow()||quote[0]!=q)return;
+       dialog=null;
+       if(quick){if(pass!=null)pass.setText("");Bio.run(this,Bio.alias(a,true),title,"To "+shortId(to),null,sign);}
+       else if(pass==null&&!device(a))sendUnlocked(a,to,n,q);
+       else access(a,pass,title+" to "+shortId(to),sign);
+      }).create();
+    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.setOnDismissListener(d->{if(dialog==d)dialog=null;});
+    dialog.show();
    });
-  }
   btn("Max",false,()->{
    Network.Quote q=quote[0];
    if(q!=null)amount.setText(fmt(Math.max(0,q.balance-q.fee)));else fetch.run();
@@ -631,19 +678,39 @@ public final class Main extends Activity {
     if(!valid(token)||!status.isAttachedToWindow()||!a.equals(active)||!id.equals(prefs.getString("hold."+a,null)))return;
     if(!visible||!resumed||busy){timer.postDelayed(this,5000);return;}
     pool.execute(()->{
-     boolean ok=false;
-     try{ok=net.confirm(a,id);}catch(Exception ignored){}
-     boolean confirmed=ok;
+     int result;
+     try{result=net.progress(a,id);}catch(Exception e){result=-2;}
+     int count=result;
      timer.post(()->{
       if(!valid(token)||!a.equals(active)||!id.equals(prefs.getString("hold."+a,null)))return;
-      if(confirmed&&!busy){
+      if(!status.isAttachedToWindow())return;
+      status.setText(count==-2?"Cannot verify both nodes. Retrying…":count==-1?"Not yet found on either node · 0/2":"Confirmations · "+count+"/2");
+      if(count==2&&!busy){
        try{clearHold(a,id);}catch(Exception e){toast("Could not update pending status.");return;}
-       if(status.isAttachedToWindow()){toast("Transfer confirmed");home();}
+       confirmedPage(id);
       }else if(status.isAttachedToWindow())timer.postDelayed(this,15000);
      });
     });
    }
   },1500);
+ }
+ void loadFullFee(String a,EditText fee,TextView status,int token,int attempt){
+
+  balanceWorker.execute(()->{
+   try{
+    Network.Quote q=net.quote(a,true);
+    timer.post(()->{
+     if(valid(token)&&status.getParent()==page&&status.getText().equals("Fetching fee…"))
+      status.setText("Minimum "+fmt(q.minimum)+" WART");
+    });
+   }catch(Exception e){
+    timer.postDelayed(()->{
+     if(!valid(token)||status.getParent()!=page||!status.getText().equals("Fetching fee…"))return;
+     if(attempt<2&&resumed)loadFullFee(a,fee,status,token,attempt+1);
+     else status.setText("Fee unavailable. Tap Check fee.");
+    },3000);
+   }
+  });
  }
  void send(){send(null,null);}
  void send(String[] saved,Uri image){
@@ -683,8 +750,9 @@ public final class Main extends Activity {
   });
   if(image!=null){dest.setText("");feedback.setText("Reading image…");work("Reading QR locally…",()->imageAddress(image),fill);}
   if(!full){quickSend(a,amount,dest);return;}
-  label("Auto uses the higher minimum. Paused above 0.05 WART, 10% of amount or 3× the lower quote. Custom bypasses these thresholds.");
-  TextView status=label("");
+  label("Auto uses the higher node minimum and pauses above 0.3 WART. Higher custom fees require extra confirmation.");
+  TextView status=label("Fetching fee…");
+  loadFullFee(a,fee,status,session,0);
   LinearLayout r=row(page);
   for(String name:new String[]{"Check fee","Max"})button(r,name,false,()->{
    String f=value(fee);work("Checking…",()->Network.price(net.quote(a,true),f),q->{
@@ -704,52 +772,78 @@ public final class Main extends Activity {
    }
    String to=value(dest).toLowerCase(Locale.ROOT),s=value(amount).replace(',','.'),f=value(fee);
    work("Checking fees and balance…",()->{body(to);check(!a.equals(to),"Cannot send to self.");long n=units(s);
-    Network.Quote q=Network.price(net.quote(a,true),f);Network.validate(q,n);return q;},q->review(a,to,units(s),q,false));
+    Network.Quote q=Network.price(net.quote(a,true),f);Network.validate(q,n);return q;},q->review(a,to,units(s),q));
   });
  }
- void review(String a,String to,long n,Network.Quote q,boolean verified){
+ void review(String a,String to,long n,Network.Quote q){
+  reviewDraft=new String[]{a,to,fmt(n),q.manual?fmt(q.fee):""};
   screen("review");title("Review payment");label("Mainnet · irreversible · From "+shortId(a));label("Node minimums · "+fmt(q.low)+" / "+fmt(q.minimum)+" WART");label("Recipient");text(page,to,15,white,true);
   label("Amount   "+fmt(n)+" WART\n"+(q.manual?"Custom":"Auto")+" fee   "+fmt(q.fee)+" WART");
   if(q.manual)text(page,"Custom fee overrides Auto safeguards. Check fee carefully.",15,white,true);
   text(page,"Total   "+fmt(n+q.fee)+" WART",20,white,true);
-  if(!verified){
-   EditText tail=option("suffix",false)?field("Confirm last 8 address characters",false):null;
-   for(boolean quick:new boolean[]{true,false}){
-   if(quick&&!prefs.contains(Bio.alias(a,true)))continue;
-   btn(quick?"Biometric sign & send":device(a)?"Screen lock & send":option("sendPassword",false)?"Verify device + password":"Verify device & send",quick,()->{
+  EditText tail=option("suffix",false)?field("Confirm last 8 address characters",false):null;
+  boolean quick=prefs.contains(Bio.alias(a,true));
+  EditText pass=quick||device(a)||!option("sendPassword",false)?null:passwordField(a);
+  label(quick?"Confirm with biometrics.":"Device verification required.");
+  btn("Confirm & send",true,()->{
+    if(pass!=null&&pass.length()==0){toast("Enter wallet password.");return;}
     if(tail!=null&&!to.substring(40).equals(value(tail).toLowerCase(Locale.ROOT))){toast("Address mismatch.");return;}
     Runnable proceed=()->{
      String title="Send "+fmt(n+q.fee)+" WART total";
      if(quick)Bio.run(this,Bio.alias(a,true),title,"To "+shortId(to),null,p->submit(a,to,n,q,p));
      else if(device(a))access(a,null,title+" to "+shortId(to),p->submit(a,to,n,q,p));
-     else authenticate(title,"To "+shortId(to),()->{if(option("sendPassword",false))review(a,to,n,q,true);else sendUnlocked(a,to,n,q);});
+     else authenticate(title,"To "+shortId(to),()->{if(pass!=null)submit(a,to,n,q,take(pass));else sendUnlocked(a,to,n,q);});
     };
     if(q.manual&&Network.highFee(q.fee)){
      dialog=new AlertDialog.Builder(this).setTitle("High fee").setMessage("Pay "+fmt(q.fee)+" WART in fees alone?").setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->proceed.run()).show();
     }else proceed.run();
    });
-   }
-  }else{
-   EditText pass=passwordField(a);
-   btn("Sign & send",true,()->submit(a,to,n,q,take(pass)));
-  }
-  btn("Cancel",false,this::home);
+  btn("Cancel",false,this::editPayment);
+ }
+ void confirmedPage(String id){
+  screen("confirmed");title("Transfer confirmed");label("Confirmations · 2/2");label(id);
+  btn("Done",true,this::home);
+ }
+ void submittedPage(String a,String to,long n,Network.Quote q,String hash){
+  screen("submitted");title("Transfer submitted");
+  label("Amount  "+fmt(n)+" WART\nNetwork fee  "+fmt(q.fee)+" WART");
+  text(page,"Total  "+fmt(n+q.fee)+" WART",20,white,true);
+  label("To");label(to);label("Transaction ID");label(hash);
+  watchHold(a,label("Waiting for confirmations · 0/2"));
+  btn("Done",true,this::home);
  }
  void submit(String a,String to,long n,Network.Quote q,byte[] p){
     int token=session;
+    boolean full=option("fullReview",false);
     work("Rechecking and sending…",()->{
      byte[] k=null;
      try{
       Rules.forPayment(a,p,prefs.getString("rules."+a,null)).enforce(to,n+q.fee);
-      Network.Quote current=Network.price(net.quote(a,true),q.manual?fmt(q.fee):"");Network.validate(current,n);
-      check(current.fee==q.fee,"Fee changed. Refresh the fee and verify the total again.");
+      Network.Quote current=net.quote(a,true);
+      if(Network.needsReview(q,current))return "";
+      Network.price(current,q.manual?fmt(q.fee):"");Network.validate(current,n);
       k=open(vault(a),p,a);
       check(valid(token)&&visible,"Session expired.");
       Network.Signed tx=new Network.Signed(k,to,n,current);
-      check(valid(token)&&!prefs.contains("hold."+a)&&prefs.edit().putString("hold."+a,tx.hash).putInt("pin."+a,current.ref).commit(),"Payment paused.");
-      if(!valid(token)||!visible)return false;net.broadcast(tx);return true;
-     }catch(Exception e){if(prefs.contains("hold."+a))return false;throw e;}
+      net.broadcast(tx,()->{
+       check(valid(token)&&visible&&resumed,"Stopped before submission.");
+       check(!prefs.contains("hold."+a)&&prefs.edit().putString("hold."+a,tx.hash)
+        .putInt("pin."+a,current.ref).commit(),"Payment paused. Check local storage.");
+       if(!valid(token)||!visible||!resumed){
+        clearHold(a,tx.hash);
+        throw new IllegalArgumentException("Stopped before submission.");
+       }
+      });
+      return tx.hash;
+     }catch(Exception e){if(prefs.contains("hold."+a))return null;throw e;}
      finally{wipe(k);wipe(p);}
-    },ok->{toast(ok?"Submitted · waiting for confirmation":"Result unknown. Do not resend.");if(ok)home();else pending();});
+    },hash->{
+     if(hash==null){pending();label("Submission result unknown. Do not resend.");}
+     else if(hash.isEmpty()){
+      send(new String[]{a,to,fmt(n),""},null);
+      toast("Fee changed. Check the updated automatic fee and confirm again.");
+      if(full)label("Fee changed. Auto selected. Review the new quote before sending.");
+     }else submittedPage(a,to,n,q,hash);
+    });
  }
 }

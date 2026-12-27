@@ -8,6 +8,8 @@ public class Upgrade extends Offline{
   if(path.contains("/lookup/")){
    if(mode==4||mode==5&&i==1)return null;
    JSONObject t=d.getJSONObject("transaction");
+   if(mode==6&&i==1)t.put("confirmations",1);
+   if(mode==7)t.put("confirmations",0);
    if(i==1&&mode==1)t.put("nonceId",t.getLong("nonceId")+4294967296L);
    if(i==1&&mode==2)t.put("fee","1");
   }
@@ -16,6 +18,27 @@ public class Upgrade extends Offline{
  }
  void test()throws Exception{
   byte[] k=random(32);a=address(k);to=address(random(32));Quote q=quote(a,true);signed=new Signed(k,to,89000000,q);
+  for(int m:new int[]{4,6,7,0}){
+   mode=m;int expected=m==4?-1:m==6?1:m==7?0:2;
+   if(progress(a,signed.hash)!=expected)throw new AssertionError();
+   if(m==6||m==7)reject(()->confirm(a,signed.hash));
+  }
+  Quote fresh=new Quote();fresh.minimum=q.fee;
+  if(needsReview(q,fresh))throw new AssertionError();
+  fresh.minimum++;
+  if(!needsReview(q,fresh))throw new AssertionError();
+  fresh.minimum-=2;
+  if(!needsReview(q,fresh))throw new AssertionError();
+  Quote customFee=new Quote();customFee.manual=true;customFee.fee=q.fee;
+  if(needsReview(customFee,fresh))throw new AssertionError();
+  fresh.minimum+=2;
+  if(!needsReview(customFee,fresh))throw new AssertionError();
+  java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+  reject(()->writePayment(out,k,null));
+  reject(()->writePayment(out,k,()->{throw new IllegalArgumentException("Paused");}));
+  if(out.size()!=0)throw new AssertionError();
+  writePayment(out,new byte[]{1},()->{if(out.size()!=0)throw new AssertionError();});
+  if(out.size()!=1)throw new AssertionError();
   mode=1;reject(()->confirm(a,signed.hash));mode=2;reject(()->confirm(a,signed.hash));
   mode=3;reject(()->quote(a,true));mode=4;if(confirm(a,signed.hash))throw new AssertionError();
   mode=5;reject(()->confirm(a,signed.hash));mode=0;
