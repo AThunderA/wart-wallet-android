@@ -2,12 +2,16 @@
 
 An unofficial wallet for the **Warthog Legacy mainnet**. Manage multiple accounts, receive WART by QR code, sign transfers on your phone and export encrypted backups.
 
-**[Download Beta 0.13 for Android 11+ (APK, 649 KB)](https://github.com/AThunderA/wart-wallet-android/releases/download/v0.13.0-beta/Wart-Android-Beta-0.13.apk)** · [Release notes](https://github.com/AThunderA/wart-wallet-android/releases/tag/v0.13.0-beta) · [SHA-256 checksums](SHA256SUMS.txt)
+**[Download Beta 0.14 for Android 11+ (APK, 649 KB)](https://github.com/AThunderA/wart-wallet-android/releases/download/v0.14.0-beta/Wart-Android-Beta-0.14.apk)** · [Release notes](https://github.com/AThunderA/wart-wallet-android/releases/tag/v0.14.0-beta) · [SHA-256 checksums](SHA256SUMS.txt)
 
 > [!WARNING]
-> This pre-release sends real WART. Use a disposable test account. Six offline test suites passed, but physical-device testing of 0.13 and an independent security audit are still pending. Never share a private key, password or wallet backup in an issue.
+> This pre-release sends real WART. Use a disposable test account. Offline regression tests passed, but physical-device testing of 0.14 and an independent security audit are still pending. Never share a private key, password or wallet backup in an issue.
 
-## What changed in 0.13
+## What changed in 0.14
+
+Preserve decimal commas and reject invalid amount edits. Save account and screen-lock settings together. Reject conflicting QR recipients. Show zero confirmations and new account balances correctly. Offline regression tests passed. Physical-device storage failures and camera behavior still need testing.
+
+## Payment features
 
 | Feature | What you’ll see |
 | --- | --- |
@@ -27,12 +31,12 @@ An unofficial wallet for the **Warthog Legacy mainnet**. Manage multiple account
 <summary>Verify the APK and signing certificate</summary>
 
 ```sh
-shasum -a 256 Wart-Android-Beta-0.13.apk
-apksigner verify --print-certs Wart-Android-Beta-0.13.apk
+shasum -a 256 Wart-Android-Beta-0.14.apk
+apksigner verify --print-certs Wart-Android-Beta-0.14.apk
 ```
 
 **APK SHA-256**  
-`17b5e14915926ac1edc9df1dfe17f4af821c6f44113d533c18436ed30cca4f72`
+`b59a9f96f69ce9ad0759ee76b2d4e2ed78a7364aae33d96fef6bd63ddd726e60`
 
 **Signing certificate SHA-256**  
 `df2d3f22f9d838065277c44641d1e4719decdfd390e22298dc00d9776c4c9621`
@@ -103,12 +107,14 @@ Manage → Security settings → Biometric settings offers separate account-spec
 
 JDK 17 at tools/jdk/Contents/Home, Android SDK 35 android.jar at tools/android-35/android.jar and Google build tools 35 at tools/android-15/ (adjust env.sh and build.sh for local paths). Run bash dependencies.sh then bash build.sh. Build in a clean directory. The first build generates a private development signing identity in private/. Keep that directory out of version control. A fresh signing identity cannot update an existing install.
 
+Run all offline regressions with `bash test/run-offline.sh`.
+
 Offline JVM checks
 
 ```bash
 source env.sh
 mkdir -p build/live
-javac --release 11 -cp "$CP:tools/json.jar" -d build/live src/{Core,Network,Scan,BalanceLoop}.java test/*.java
+javac --release 11 -cp "$CP:tools/json.jar" -d build/live src/{Core,Network,Scan,BalanceLoop,AccountSave,AmountEdit}.java test/*.java
 java -cp "build/live:$CP:tools/json.jar" community.wart.beta.Offline
 java -cp "build/live:$CP:tools/json.jar" community.wart.beta.Upgrade
 java -cp "build/live:$CP:tools/json.jar" community.wart.beta.QR

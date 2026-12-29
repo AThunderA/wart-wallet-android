@@ -49,6 +49,8 @@ class Bio{
        cipher.updateAAD(id.getBytes(UTF_8));
        if(setup!=null){
         String v=hex(cipher.getIV())+hex(cipher.doFinal(setup));
+        // Main commits this wrapper and its vault with one editor.
+        if(device){done.finish(bytes(v,v.length()/2));return;}
         check(m.prefs.edit().putString(id,v).commit(),"Storage error.");done.finish(null);
        }else done.finish(cipher.doFinal(data));
       }catch(Exception e){m.toast("Biometric failed. Use password or re-enable in Manage.");}

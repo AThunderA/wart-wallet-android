@@ -96,7 +96,7 @@ public final class Main extends Activity {
   tab=name;page.removeAllViews();LinearLayout r=row(page);
   ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.mark);r.addView(icon,dp(34),dp(34));
   TextView logo=text(r,"  WART",20,white,true);logo.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  text(r,"BETA 0.13",11,ink==0xfffafafa?0xff865000:gold,true);
+  text(r,"BETA 0.14",11,ink==0xfffafafa?0xff865000:gold,true);
   text(page,"Unofficial · Use test funds only",12,muted,false);
   ((ScrollView)page.getParent()).scrollTo(0,0);
  }
@@ -168,6 +168,7 @@ public final class Main extends Activity {
  }
  boolean valid(int id){return session==id&&!isDestroyed()&&(active.isEmpty()||SystemClock.elapsedRealtime()<expiry);}
  void enter(String a,byte[] secret){
+  if(!AccountSave.visible(a)||!accountStore.exists(a)){toast("Account not saved.");return;}
   clearSendSecret();
   if(!device(a)&&!prefs.getBoolean("sendPassword."+a,false))sendSecret=secret.clone();
   ++session;active=a;armTimer();
@@ -190,11 +191,20 @@ public final class Main extends Activity {
    }
   });
  }
- byte[] vault(String a){String s=prefs.getString("key."+a,null);check(s!=null,"Account not found.");return bytes(s,104);}
+ final AccountSave.Store accountStore=new AccountSave.Store(){
+  public boolean exists(String a){return prefs.contains("key."+a);}
+  public boolean write(String a,String vault,String wrapped){
+   SharedPreferences.Editor edit=prefs.edit().putString("key."+a,vault);
+   if(wrapped==null)edit.remove("device."+a);else edit.putString("device."+a,wrapped);
+   return edit.commit();
+  }
+  public boolean discard(String a){return prefs.edit().remove("key."+a).remove("device."+a).commit();}
+ };
+ byte[] vault(String a){check(AccountSave.visible(a),"Account storage failed.");String s=prefs.getString("key."+a,null);check(s!=null,"Account not found.");return bytes(s,104);}
  void accounts(){
   screen("accounts");title("Your accounts");label("Encrypted on this device. Back up each account separately. Desktop limits and payment holds do not sync.");
   for(String key:new TreeSet<>(prefs.getAll().keySet()))if(key.startsWith("key.")){
-   String a=key.substring(4);btn(prefs.getString("label."+a,"")+"  "+shortId(a)+"     ›",false,()->unlock(a));
+   String a=key.substring(4);if(!AccountSave.visible(a))continue;btn(prefs.getString("label."+a,"")+"  "+shortId(a)+"     ›",false,()->unlock(a));
   }
   btn("+  Create account",true,()->create(null,false));
   btn("Import private key",false,()->create(null,true));
@@ -248,12 +258,14 @@ public final class Main extends Activity {
     byte[] record=Arrays.copyOf(bundle,104);
     String a=hex(Arrays.copyOfRange(record,4,28));
     byte[] secret=Arrays.copyOfRange(bundle,104,bundle.length);wipe(bundle);
-    Runnable save=()->{
-     if(prefs.contains("key."+a)||!prefs.edit().putString("key."+a,hex(record)).commit()){toast("Cannot save account.");return;}
+    Done<byte[]> save=wrapped->{
+     if(local!=(wrapped!=null)||!AccountSave.create(accountStore,a,hex(record),wrapped==null?null:hex(wrapped))){
+      toast("Account not saved. Check storage and restart before retrying.");return;
+     }
      enter(a,secret);onboard(a);
     };
-    if(local)Bio.run(this,"device."+a,"Protect wallet",shortId(a),secret,unused->save.run());
-    else try{save.run();}finally{wipe(secret);}
+    if(local)Bio.run(this,"device."+a,"Protect wallet",shortId(a),secret,save);
+    else try{save.finish(null);}finally{wipe(secret);}
    });
   });btn("Cancel",false,this::accounts);
  }
@@ -720,7 +732,13 @@ public final class Main extends Activity {
   screen("send");title("Send WART");label("From "+shortId(a));
   boolean full=option("fullReview",false);
   EditText amount=field("Amount · WART",false);
-  amount.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+  // Keep the text key listener: DigitsKeyListener silently strips commas and signs.
+  amount.setRawInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+  amount.setFilters(new android.text.InputFilter[]{(src,start,end,dst,from,to)->{
+   if(AmountEdit.valid(dst,from,to,src,start,end))return null;
+   amount.setError("Use one decimal point or comma, up to 8 decimal places. No grouping or signs.");
+   return dst.subSequence(from,to);
+  }});
   EditText dest=field("Recipient",false);
   dest.setSingleLine(false);dest.setMaxLines(3);dest.setHorizontallyScrolling(false);
   LinearLayout scan=row(page);

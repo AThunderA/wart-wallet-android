@@ -9,7 +9,7 @@ public class Upgrade extends Offline{
    if(mode==4||mode==5&&i==1)return null;
    JSONObject t=d.getJSONObject("transaction");
    if(mode==6&&i==1)t.put("confirmations",1);
-   if(mode==7)t.put("confirmations",0);
+   if(mode==7)t.put("confirmations",0).put("blockHeight",0);
    if(i==1&&mode==1)t.put("nonceId",t.getLong("nonceId")+4294967296L);
    if(i==1&&mode==2)t.put("fee","1");
   }

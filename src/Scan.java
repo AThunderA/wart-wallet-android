@@ -12,7 +12,8 @@ class Scan{
   return "QR decoding failed. Try a clear address-only QR.";
  }
  static String decode(LuminanceSource source)throws Exception{
-  try{return read(source);}catch(NotFoundException missed){}
+  Set<String> recipients=new HashSet<>();
+  collect(source,recipients);
   int w=source.getWidth(),h=source.getHeight();
   byte[] raw=source.getMatrix(),sharp=Arrays.copyOf(raw,w*h);
   for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){
@@ -20,22 +21,26 @@ class Scan{
    int avg=((raw[k-w-1]&255)+(raw[k-w+1]&255)+(raw[k+w-1]&255)+(raw[k+w+1]&255))/4;
    sharp[k]=(byte)Math.max(0,Math.min(255,b+2*(b-avg)));
   }
-  return read(new PlanarYUVLuminanceSource(sharp,w,h,0,0,w,h,false));
+  collect(new PlanarYUVLuminanceSource(sharp,w,h,0,0,w,h,false),recipients);
+  if(recipients.isEmpty())throw NotFoundException.getNotFoundInstance();
+  return recipients.iterator().next();
  }
- static String read(LuminanceSource source)throws Exception{
+ static void collect(LuminanceSource source,Set<String> recipients)throws Exception{
   for(int i=0;i<4;i++){
    LuminanceSource view=(i%2==0)?source:source.invert();
    BinaryBitmap image=new BinaryBitmap(i<2?new HybridBinarizer(view):new GlobalHistogramBinarizer(view));
    Result[] found;
    try{found=new QRCodeMultiReader().decodeMultiple(image,hints);}
    catch(NotFoundException e){found=new Result[0];}
-   Core.check(found.length<=1,"Show only one QR code.");
-   Result code;
-   if(found.length==1)code=found[0];
-   else try{code=new QRCodeReader().decode(image,hints);}catch(ReaderException e){continue;}
-   return recipient(code.getText());
+   if(found.length==0){
+    try{found=new Result[]{new QRCodeReader().decode(image,hints)};}
+    catch(ReaderException missed){continue;}
+   }
+   for(Result result:found){
+    recipients.add(recipient(result.getText()));
+    Core.check(recipients.size()==1,"Show only one QR code.");
+   }
   }
-  throw NotFoundException.getNotFoundInstance();
  }
  static String recipient(String text)throws Exception{
    if("WART-QR-TEST-09".equals(text))return "QR test passed. No payment address.";
