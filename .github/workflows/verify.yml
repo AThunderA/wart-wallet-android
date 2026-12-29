@@ -1,0 +1,39 @@
+name: Verify build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare SDK and checksum-pinned dependencies
+        run: |
+          bash dependencies.sh
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          mkdir -p tools/jdk/Contents
+          ln -s "$JAVA_HOME" tools/jdk/Contents/Home
+          ln -s "$ANDROID_HOME/build-tools/35.0.0" tools/android-15
+          ln -s "$ANDROID_HOME/platforms/android-35" tools/android-35
+      - name: Offline JVM regression tests
+        run: bash test/run-offline.sh
+      - name: Build and inspect APK using an ephemeral signing key
+        run: |
+          test ! -e private
+          trap 'rm -f private/wart.p12 private/pass' EXIT
+          bash build.sh
+          source env.sh
+          files=(build/Wart-Android-*.apk)
+          test "${#files[@]}" = 1
+          unzip -tq "${files[0]}"
+          apksigner verify --verbose "${files[0]}"
+          zipalign -c -P 16 4 "${files[0]}"
+          aapt2 dump badging "${files[0]}" > build/badging
+          grep -F "package: name='community.wart.beta'" build/badging
